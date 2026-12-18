@@ -1070,3 +1070,31 @@ func TestToolSchemaKeepsTopLevelKeywordsInStableOrder(t *testing.T) {
 	assert.Contains(t, first, `"input_schema":{"$defs":{"A":{"type":"string"}},"additionalProperties":false,`+
 		`"description":"d","properties":{"a":{"$ref":"#/$defs/A"}},"required":["a"],"title":"t","type":"object"}`)
 }
+
+// Only the turn in progress sends its signed thinking back. A block of an
+// earlier turn is bound to a prefix that may have changed since (400
+// "Invalid `signature` in `thinking` block"), and an unsigned block is
+// another provider's reasoning.
+func TestThinkingOnlyOfTheTurnInProgress(t *testing.T) {
+	msgs := buildAnthropicMessages([]llm.Message{
+		{Role: "user", Content: "what time is it"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "t1", Name: "clock", Input: json.RawMessage(`{}`)}},
+			ThinkingBlocks: []llm.ThinkingBlock{{Thinking: "earlier", Signature: "sig-old"}}},
+		{Role: "user", ToolCallID: "t1", Content: "16:14"},
+		{Role: "assistant", Content: "It is 16:14."},
+		{Role: "user", Content: "and tomorrow?"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "t2", Name: "clock", Input: json.RawMessage(`{}`)}},
+			ThinkingBlocks: []llm.ThinkingBlock{{Thinking: "now", Signature: "sig-new"}, {Thinking: "unsigned"}}},
+		{Role: "user", ToolCallID: "t2", Content: "Friday"},
+	}, false)
+	var signatures []string
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.OfThinking != nil {
+				signatures = append(signatures, b.OfThinking.Signature)
+			}
+		}
+	}
+	assert.Equal(t, []string{"sig-new"}, signatures)
+	require.Len(t, msgs, 7, "an assistant message without its thinking keeps its tool_use")
+}

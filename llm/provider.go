@@ -318,3 +318,16 @@ type ProviderOptions struct {
 	BaseURL string
 	Kind    string // "anthropic" | "openai" | "openai-compatible" | "local" | "gemini"
 }
+
+// CurrentTurn is the index of the last user message that is not a tool
+// result: the turn in progress (its tool loop included) starts there.
+// Providers whose reasoning tokens are only valid within the turn they were
+// made in (signed thinking, thought signatures) use it.
+func CurrentTurn(msgs []Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && msgs[i].ToolCallID == "" {
+			return i
+		}
+	}
+	return 0
+}

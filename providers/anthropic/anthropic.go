@@ -650,6 +650,7 @@ func anthropicInputSchema(parameters json.RawMessage) anthropic.ToolInputSchemaP
 // an assistant message containing the matching tool_use.
 func buildAnthropicMessages(in []llm.Message, cacheLast bool) []anthropic.MessageParam {
 	msgs := make([]anthropic.MessageParam, 0, len(in))
+	turn := llm.CurrentTurn(in)
 	for i := 0; i < len(in); i++ {
 		m := in[i]
 		switch m.Role {
@@ -697,7 +698,18 @@ func buildAnthropicMessages(in []llm.Message, cacheLast bool) []anthropic.Messag
 		case "assistant":
 			var blocks []anthropic.ContentBlockParamUnion
 			// Thinking blocks must come first, before text and tool_use.
+			// Only the turn in progress sends them back: its tool loop
+			// needs them, while a block of an earlier turn is bound to the
+			// prefix it was made with and, once that prefix changed (history
+			// compacted, edited, or a turn answered by another model), the
+			// API answers 400 "Invalid `signature` in `thinking` block.
+			// The block is bound to a different conversation". A block with
+			// no signature is another provider's reasoning (e.g. an
+			// OpenAI-compatible reasoning_content) and is never valid here.
 			for _, tb := range m.ThinkingBlocks {
+				if i < turn || tb.Signature == "" {
+					continue
+				}
 				blocks = append(blocks, anthropic.ContentBlockParamUnion{
 					OfThinking: &anthropic.ThinkingBlockParam{
 						Type:      "thinking",
