@@ -270,7 +270,15 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 		openaiReq.Temperature = float32(req.Temperature)
 	}
 
-	if effort, ok := p.BuildReasoningEffort(model, req.Reasoning); ok {
+	if p.kind != "openai" && req.NativeReasoning != nil && req.NativeReasoning.Type == "disabled" {
+		// Reasoning explicitly turned off for this request. Endpoints whose
+		// models think unless told otherwise (DeepSeek, Ollama) take
+		// reasoning_effort "none"; omitting the field leaves thinking on.
+		// OpenAI's own models accept "none" only on some families (and
+		// non-reasoning models reject the field), so "openai" keeps the
+		// portable Reasoning mapping below.
+		openaiReq.ReasoningEffort = "none"
+	} else if effort, ok := p.BuildReasoningEffort(model, req.Reasoning); ok {
 		openaiReq.ReasoningEffort = effort
 		slog.Info("openai reasoning enabled",
 			"model", model,

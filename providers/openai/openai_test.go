@@ -217,3 +217,17 @@ func TestReasoningContentRoundTrip(t *testing.T) {
 	sent, _ = streamOpenAI(t, "openai", llm.ChatRequest{Model: "gpt-4o", Messages: history})
 	require.NotContains(t, sent["messages"].([]any)[1].(map[string]any), "reasoning_content")
 }
+
+// Reasoning explicitly disabled reaches an OpenAI-compatible endpoint as
+// reasoning_effort "none" (DeepSeek and Ollama think unless told); OpenAI's
+// own API, where non-reasoning models reject the field, gets no field.
+func TestNativeReasoningDisabledSendsEffortNone(t *testing.T) {
+	req := llm.ChatRequest{Model: "deepseek-chat",
+		NativeReasoning: &llm.NativeReasoningConfig{Type: "disabled"},
+		Messages:        []llm.Message{{Role: "user", Content: "hi"}}}
+	require.Equal(t, "none", captureOpenAIRequest(t, req).ReasoningEffort)
+
+	req.Model = "gpt-4o"
+	sent, _ := streamOpenAI(t, "openai", req)
+	require.NotContains(t, sent, "reasoning_effort")
+}
