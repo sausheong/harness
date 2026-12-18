@@ -97,7 +97,7 @@ func (r *Runtime) applySteering(ctx context.Context, pending []llm.ToolCall) (bo
 	// Reconcile every proposed call before injecting user input. Unexecuted tools
 	// get explicit error results so provider histories never contain orphan calls.
 	for _, tc := range pending {
-		r.Session.AppendContext(ctx, session.ToolCallEntry(tc.ID, tc.Name, tc.Input))
+		r.Session.AppendContext(ctx, session.ToolCallEntryWithSignature(tc.ID, tc.Name, tc.Input, tc.ThoughtSignature))
 		r.Session.AppendContext(ctx, session.ToolResultEntry(tc.ID, "", "skipped because user steering superseded this tool call", nil))
 	}
 	r.Session.AppendContext(ctx, entry)

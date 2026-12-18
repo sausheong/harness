@@ -60,6 +60,10 @@ type ToolCall struct {
 	ID    string          `json:"id"`
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input"`
+	// ThoughtSignature is the opaque signature a Gemini thinking model
+	// attaches to a function call. Gemini 3 requires it back on the
+	// function calls of the turn in progress. Other providers ignore it.
+	ThoughtSignature []byte `json:"thought_signature,omitempty"`
 }
 
 // ToolDef defines a tool for the LLM.
@@ -317,4 +321,17 @@ type ProviderOptions struct {
 	APIKey  string
 	BaseURL string
 	Kind    string // "anthropic" | "openai" | "openai-compatible" | "local" | "gemini"
+}
+
+// CurrentTurn is the index of the last user message that is not a tool
+// result: the turn in progress (its tool loop included) starts there.
+// Providers whose reasoning tokens are only valid within the turn they were
+// made in (signed thinking, thought signatures) use it.
+func CurrentTurn(msgs []Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && msgs[i].ToolCallID == "" {
+			return i
+		}
+	}
+	return 0
 }

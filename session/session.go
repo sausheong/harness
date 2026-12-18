@@ -64,6 +64,9 @@ type ToolCallData struct {
 	Tool  string          `json:"tool"`
 	ID    string          `json:"id"`
 	Input json.RawMessage `json:"input"`
+	// ThoughtSignature is the provider's signature of the call (Gemini),
+	// sent back with it on the next request of the tool loop.
+	ThoughtSignature []byte `json:"thought_signature,omitempty"`
 }
 
 // ToolResultData holds the result of a tool call.
@@ -453,13 +456,20 @@ func AssistantMessageEntryWithThinking(text string, blocks []ThinkingBlockData) 
 // message.` Substituting "{}" produces a valid empty-args tool_use,
 // which the model can interpret correctly on the next turn.
 func ToolCallEntry(toolCallID, toolName string, input json.RawMessage) SessionEntry {
+	return ToolCallEntryWithSignature(toolCallID, toolName, input, nil)
+}
+
+// ToolCallEntryWithSignature is ToolCallEntry for a call that carries a
+// provider thought signature (llm.ToolCall.ThoughtSignature).
+func ToolCallEntryWithSignature(toolCallID, toolName string, input json.RawMessage, signature []byte) SessionEntry {
 	if len(input) == 0 || !json.Valid(input) {
 		input = json.RawMessage(`{}`)
 	}
 	data, _ := json.Marshal(ToolCallData{
-		Tool:  toolName,
-		ID:    toolCallID,
-		Input: input,
+		Tool:             toolName,
+		ID:               toolCallID,
+		Input:            input,
+		ThoughtSignature: signature,
 	})
 	return SessionEntry{
 		Type: EntryTypeToolCall,

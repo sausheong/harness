@@ -131,3 +131,21 @@ func TestStripCacheKeyIncludesCacheControl(t *testing.T) {
 	cloned[0].CacheControl.TTL = "5m"
 	assert.Equal(t, "1h", oneHour.CacheControl.TTL, "cached normalization results must not alias cache metadata")
 }
+
+func TestCurrentTurn(t *testing.T) {
+	msgs := []Message{
+		{Role: "user", Content: "a"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1"}}},
+		{Role: "user", ToolCallID: "1"},
+		{Role: "assistant", Content: "b"},
+		{Role: "user", Content: "c"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "2"}}},
+		{Role: "user", ToolCallID: "2"},
+	}
+	if got := CurrentTurn(msgs); got != 4 {
+		t.Fatalf("CurrentTurn = %d, want 4", got)
+	}
+	if got := CurrentTurn(nil); got != 0 {
+		t.Fatalf("CurrentTurn(nil) = %d, want 0", got)
+	}
+}

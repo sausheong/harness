@@ -10,6 +10,7 @@ import (
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"github.com/sausheong/harness/llm"
 )
 
@@ -61,23 +62,10 @@ func (p *AnthropicProvider) buildMessageParams(req llm.ChatRequest) anthropic.Me
 
 	tools := make([]anthropic.ToolUnionParam, 0, len(req.Tools))
 	for _, t := range req.Tools {
-		var props any
-		var required []string
-		var schema struct {
-			Properties any      `json:"properties"`
-			Required   []string `json:"required"`
-		}
-		if err := json.Unmarshal(t.Parameters, &schema); err == nil {
-			props = schema.Properties
-			required = schema.Required
-		}
 		tool := anthropic.ToolParam{
 			Name:        t.Name,
 			Description: anthropic.String(t.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{
-				Properties: props,
-				Required:   required,
-			},
+			InputSchema: anthropicInputSchema(t.Parameters),
 		}
 		if cacheRequested(t.CacheControl) {
 			tool.CacheControl = anthropicCacheControl(t.CacheControl)
@@ -627,6 +615,31 @@ func anthropicSupportsThinking(model string) bool {
 	return true
 }
 
+// anthropicInputSchema converts a tool's JSON Schema into the SDK's
+// input_schema param.
+//
+// properties always gets a value: a tool without arguments has a schema of
+// just {"type":"object"}, and with Properties and Required both zero the
+// SDK's omitzero drops input_schema from the request entirely, which the
+// API rejects with 400 "tools.N.custom.input_schema: Field required".
+//
+// The rest of the schema (additionalProperties, $defs, ...) is sent as
+// written: dropping $defs would leave its $refs dangling. The schema goes
+// out as one map, which encoding/json writes with sorted keys, so the
+// tools stay byte-identical across requests and the prompt cache holds
+// (the SDK's ExtraFields are written in map iteration order).
+func anthropicInputSchema(parameters json.RawMessage) anthropic.ToolInputSchemaParam {
+	var schema map[string]any
+	if err := json.Unmarshal(parameters, &schema); err != nil || schema == nil {
+		schema = map[string]any{}
+	}
+	schema["type"] = "object"
+	if schema["properties"] == nil {
+		schema["properties"] = map[string]any{}
+	}
+	return param.Override[anthropic.ToolInputSchemaParam](schema)
+}
+
 // buildAnthropicMessages converts the provider-neutral []llm.Message into
 // Anthropic's []MessageParam. Consecutive tool-result user messages are
 // coalesced into a single user message with multiple tool_result content
@@ -637,6 +650,7 @@ func anthropicSupportsThinking(model string) bool {
 // an assistant message containing the matching tool_use.
 func buildAnthropicMessages(in []llm.Message, cacheLast bool) []anthropic.MessageParam {
 	msgs := make([]anthropic.MessageParam, 0, len(in))
+	turn := llm.CurrentTurn(in)
 	for i := 0; i < len(in); i++ {
 		m := in[i]
 		switch m.Role {
@@ -684,7 +698,18 @@ func buildAnthropicMessages(in []llm.Message, cacheLast bool) []anthropic.Messag
 		case "assistant":
 			var blocks []anthropic.ContentBlockParamUnion
 			// Thinking blocks must come first, before text and tool_use.
+			// Only the turn in progress sends them back: its tool loop
+			// needs them, while a block of an earlier turn is bound to the
+			// prefix it was made with and, once that prefix changed (history
+			// compacted, edited, or a turn answered by another model), the
+			// API answers 400 "Invalid `signature` in `thinking` block.
+			// The block is bound to a different conversation". A block with
+			// no signature is another provider's reasoning (e.g. an
+			// OpenAI-compatible reasoning_content) and is never valid here.
 			for _, tb := range m.ThinkingBlocks {
+				if i < turn || tb.Signature == "" {
+					continue
+				}
 				blocks = append(blocks, anthropic.ContentBlockParamUnion{
 					OfThinking: &anthropic.ThinkingBlockParam{
 						Type:      "thinking",

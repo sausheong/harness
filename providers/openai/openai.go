@@ -203,6 +203,15 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 				Role:    openai.ChatMessageRoleAssistant,
 				Content: m.Content,
 			}
+			if p.kind != "openai" {
+				// OpenAI-compatible thinking models (DeepSeek, Qwen via vLLM,
+				// llama.cpp, Ollama) take their reasoning back as
+				// reasoning_content; DeepSeek requires it on the messages of
+				// a tool loop (400 "The `reasoning_content` in the thinking
+				// mode must be passed back to the API"). OpenAI itself has no
+				// such field.
+				msg.ReasoningContent = reasoningText(m.ThinkingBlocks)
+			}
 			for _, tc := range m.ToolCalls {
 				msg.ToolCalls = append(msg.ToolCalls, openai.ToolCall{
 					ID:   tc.ID,
@@ -261,7 +270,15 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 		openaiReq.Temperature = float32(req.Temperature)
 	}
 
-	if effort, ok := p.BuildReasoningEffort(model, req.Reasoning); ok {
+	if p.kind != "openai" && req.NativeReasoning != nil && req.NativeReasoning.Type == "disabled" {
+		// Reasoning explicitly turned off for this request. Endpoints whose
+		// models think unless told otherwise (DeepSeek, Ollama) take
+		// reasoning_effort "none"; omitting the field leaves thinking on.
+		// OpenAI's own models accept "none" only on some families (and
+		// non-reasoning models reject the field), so "openai" keeps the
+		// portable Reasoning mapping below.
+		openaiReq.ReasoningEffort = "none"
+	} else if effort, ok := p.BuildReasoningEffort(model, req.Reasoning); ok {
 		openaiReq.ReasoningEffort = effort
 		slog.Info("openai reasoning enabled",
 			"model", model,
@@ -296,6 +313,10 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 
 		var lastUsage *llm.Usage
 		var finishReason string
+		// reasoning_content deltas (OpenAI-compatible thinking models),
+		// surfaced as one thinking block so the runtime keeps it on the
+		// assistant message and the next request can send it back.
+		var reasoning strings.Builder
 
 		for {
 			resp, err := stream.Recv()
@@ -319,6 +340,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 
 			for _, choice := range resp.Choices {
 				delta := choice.Delta
+				reasoning.WriteString(delta.ReasoningContent)
 
 				// Text content
 				if delta.Content != "" {
@@ -369,10 +391,25 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 			}
 		}
 
+		if reasoning.Len() > 0 {
+			events <- llm.ChatEvent{Type: llm.EventThinkingBlock, ThinkingBlock: &llm.ThinkingBlock{Thinking: reasoning.String()}}
+		}
 		events <- llm.ChatEvent{Type: llm.EventDone, Usage: lastUsage, StopReason: finishReason}
 	}()
 
 	return events, nil
+}
+
+// reasoningText joins the text of an assistant message's thinking blocks
+// into one reasoning_content.
+func reasoningText(blocks []llm.ThinkingBlock) string {
+	var parts []string
+	for _, b := range blocks {
+		if b.Thinking != "" {
+			parts = append(parts, b.Thinking)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // pendingTC accumulates a single streamed tool call across deltas. The

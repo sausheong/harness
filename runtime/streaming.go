@@ -61,7 +61,7 @@ func drainKickoffs(kickoffs map[string]chan kickoffResult) {
 // output and image references are not lost when the provider fails.
 func (r *Runtime) persistKickoff(ctx context.Context, kp kickoffResult, thread *[]Message) error {
 	persistCtx := context.WithoutCancel(ctx)
-	callErr := r.Session.AppendContext(persistCtx, session.ToolCallEntry(kp.tc.ID, kp.tc.Name, kp.tc.Input))
+	callErr := r.Session.AppendContext(persistCtx, session.ToolCallEntryWithSignature(kp.tc.ID, kp.tc.Name, kp.tc.Input, kp.tc.ThoughtSignature))
 	entry := session.ToolResultWithArtifactsEntry(kp.tc.ID, kp.result.Output, kp.result.Error, convertToolResultImages(kp.result.Images), resultArtifacts(kp.result))
 	content := kp.result.Output
 	if kp.result.Error != "" {
