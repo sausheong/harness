@@ -60,6 +60,10 @@ type ToolCall struct {
 	ID    string          `json:"id"`
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input"`
+	// ThoughtSignature is the opaque signature a Gemini thinking model
+	// attaches to a function call. Gemini 3 requires it back on the
+	// function calls of the turn in progress. Other providers ignore it.
+	ThoughtSignature []byte `json:"thought_signature,omitempty"`
 }
 
 // ToolDef defines a tool for the LLM.

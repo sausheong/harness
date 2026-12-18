@@ -1096,7 +1096,7 @@ func (r *Runtime) dispatchTool(
 	tc llm.ToolCall,
 	kgThread *[]Message,
 ) (result tool.ToolResult, aborted bool) {
-	r.Session.Append(session.ToolCallEntry(tc.ID, tc.Name, tc.Input))
+	r.Session.Append(session.ToolCallEntryWithSignature(tc.ID, tc.Name, tc.Input, tc.ThoughtSignature))
 	if kgThread != nil {
 		r.kgMu.Lock()
 		*kgThread = append(*kgThread, Message{

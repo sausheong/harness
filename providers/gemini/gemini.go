@@ -111,6 +111,11 @@ func (p *GeminiProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 						Name: tc.Name,
 						Args: args,
 					},
+					// Gemini 3 rejects the next request of a tool loop
+					// unless the call goes back with the signature it
+					// came with (400 "Function call is missing a
+					// thought_signature").
+					ThoughtSignature: tc.ThoughtSignature,
 				})
 			}
 			if len(parts) > 0 {
@@ -248,9 +253,10 @@ func (p *GeminiProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 						events <- llm.ChatEvent{
 							Type: llm.EventToolCallDone,
 							ToolCall: &llm.ToolCall{
-								ID:    id,
-								Name:  fc.Name,
-								Input: json.RawMessage(argsJSON),
+								ID:               id,
+								Name:             fc.Name,
+								Input:            json.RawMessage(argsJSON),
+								ThoughtSignature: part.ThoughtSignature,
 							},
 						}
 					}

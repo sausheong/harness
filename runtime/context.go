@@ -268,9 +268,10 @@ func assembleMessages(history []session.SessionEntry) []llm.Message {
 				msgs = append(msgs, llm.Message{Role: "assistant"})
 			}
 			msgs[len(msgs)-1].ToolCalls = append(msgs[len(msgs)-1].ToolCalls, llm.ToolCall{
-				ID:    td.ID,
-				Name:  td.Tool,
-				Input: td.Input,
+				ID:               td.ID,
+				Name:             td.Tool,
+				Input:            td.Input,
+				ThoughtSignature: td.ThoughtSignature,
 			})
 
 		case session.EntryTypeToolResult:
