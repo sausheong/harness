@@ -91,3 +91,33 @@ func TestThoughtSignatureRoundTrip(t *testing.T) {
 	}})
 	require.Equal(t, [][]string{{sig}}, functionCallSignatures(sent))
 }
+
+// A step of the turn in progress whose function calls have no signature
+// (made by another provider) gets Google's documented placeholder on its
+// first call, else Gemini 3 answers 400 "function call ... is missing a
+// thought_signature". Earlier turns and signed steps are left as they are.
+func TestUnsignedFunctionCallOfCurrentTurnGetsPlaceholder(t *testing.T) {
+	sent, _ := streamGemini(t, llm.ChatRequest{Model: "gemini-3-flash", Messages: []llm.Message{
+		{Role: "user", Content: "what time is it"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "a", Name: "clock", Input: json.RawMessage(`{}`)}}},
+		{Role: "user", ToolCallID: "a", Content: "16:14"},
+		{Role: "assistant", Content: "It is 16:14."},
+		{Role: "user", Content: "and the weather?"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{ID: "b", Name: "weather", Input: json.RawMessage(`{}`)},
+			{ID: "c", Name: "clock", Input: json.RawMessage(`{}`)},
+		}},
+		{Role: "user", ToolCallID: "b", Content: "sunny"},
+		{Role: "user", ToolCallID: "c", Content: "16:15"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{ID: "d", Name: "clock", Input: json.RawMessage(`{}`), ThoughtSignature: []byte("own")},
+		}},
+		{Role: "user", ToolCallID: "d", Content: "16:16"},
+	}})
+	placeholder := base64.StdEncoding.EncodeToString(skipThoughtSignature)
+	require.Equal(t, [][]string{{""}, {}, {placeholder, ""}, {base64.StdEncoding.EncodeToString([]byte("own"))}},
+		functionCallSignatures(sent))
+	b, err := base64.StdEncoding.DecodeString(placeholder)
+	require.NoError(t, err)
+	require.Equal(t, "skip_thought_signature_validator", base64.URLEncoding.EncodeToString(b))
+}

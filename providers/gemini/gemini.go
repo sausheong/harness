@@ -3,6 +3,7 @@ package gemini
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -52,7 +53,8 @@ func (p *GeminiProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 
 	// Build contents
 	var contents []*genai.Content
-	for _, m := range req.Messages {
+	turn := llm.CurrentTurn(req.Messages)
+	for i, m := range req.Messages {
 		switch m.Role {
 		case "user":
 			if m.ToolCallID != "" {
@@ -100,7 +102,21 @@ func (p *GeminiProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 			if m.Content != "" {
 				parts = append(parts, genai.NewPartFromText(m.Content))
 			}
+			unsigned := i >= turn && len(m.ToolCalls) > 0
 			for _, tc := range m.ToolCalls {
+				unsigned = unsigned && len(tc.ThoughtSignature) == 0
+			}
+			for j, tc := range m.ToolCalls {
+				signature := tc.ThoughtSignature
+				if unsigned && j == 0 {
+					// A step of the turn in progress made by another
+					// provider (or stored without a signature): Gemini 3
+					// requires a signature on its first function call
+					// (400 "function call ... is missing a
+					// thought_signature"), and Google documents a
+					// placeholder that skips the validation.
+					signature = skipThoughtSignature
+				}
 				var args map[string]any
 				if err := json.Unmarshal(tc.Input, &args); err != nil {
 					args = map[string]any{}
@@ -115,7 +131,7 @@ func (p *GeminiProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 					// unless the call goes back with the signature it
 					// came with (400 "Function call is missing a
 					// thought_signature").
-					ThoughtSignature: tc.ThoughtSignature,
+					ThoughtSignature: signature,
 				})
 			}
 			if len(parts) > 0 {
@@ -355,3 +371,10 @@ func geminiResolveSystemPrompt(req llm.ChatRequest) string {
 	return req.SystemPrompt
 }
 
+// skipThoughtSignature is Google's documented placeholder thought signature
+// for function calls that have no signature of their own (made by another
+// model, or injected): the wire value "skip_thought_signature_validator".
+// thoughtSignature is a bytes field, so these are the bytes that value
+// decodes to (the SDK writes them back as standard base64, which the API
+// decodes to the same bytes).
+var skipThoughtSignature, _ = base64.URLEncoding.DecodeString("skip_thought_signature_validator")
