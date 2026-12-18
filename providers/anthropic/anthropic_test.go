@@ -1024,3 +1024,49 @@ func TestAnthropicInputAccumulation(t *testing.T) {
 	}
 	require.Equal(t, `{"a":1}`, b.String())
 }
+
+// A tool without arguments ({"type":"object"}, or no schema at all) must
+// still send input_schema: with no properties the SDK's omitzero used to drop
+// it and the API answered 400 "tools.N.custom.input_schema: Field required".
+func TestToolWithoutArgumentsKeepsInputSchema(t *testing.T) {
+	p := NewAnthropicProvider("test-key", "")
+	var body struct {
+		Tools []struct {
+			Name        string         `json:"name"`
+			InputSchema map[string]any `json:"input_schema"`
+		} `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(wireJSON(t, p, llm.ChatRequest{
+		Model: "claude-test",
+		Tools: []llm.ToolDef{
+			{Name: "list", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false}`)},
+			{Name: "none"},
+		},
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+	})), &body))
+	require.Len(t, body.Tools, 2)
+	for _, tool := range body.Tools {
+		require.NotNil(t, tool.InputSchema, "tool %s has no input_schema", tool.Name)
+		assert.Equal(t, "object", tool.InputSchema["type"])
+		assert.Equal(t, map[string]any{}, tool.InputSchema["properties"])
+	}
+	assert.Equal(t, false, body.Tools[0].InputSchema["additionalProperties"])
+}
+
+// Top-level schema keywords other than properties/required ($defs,
+// additionalProperties, ...) reach the API, in a stable order so the tools
+// prefix stays cacheable.
+func TestToolSchemaKeepsTopLevelKeywordsInStableOrder(t *testing.T) {
+	p := NewAnthropicProvider("test-key", "")
+	schema := `{"type":"object","properties":{"a":{"$ref":"#/$defs/A"}},"required":["a"],` +
+		`"$defs":{"A":{"type":"string"}},"additionalProperties":false,"description":"d","title":"t"}`
+	req := llm.ChatRequest{Model: "claude-test",
+		Tools:    []llm.ToolDef{{Name: "ref", Parameters: json.RawMessage(schema)}},
+		Messages: []llm.Message{{Role: "user", Content: "hi"}}}
+	first := wireJSON(t, p, req)
+	for i := 0; i < 20; i++ {
+		require.Equal(t, first, wireJSON(t, p, req))
+	}
+	assert.Contains(t, first, `"input_schema":{"$defs":{"A":{"type":"string"}},"additionalProperties":false,`+
+		`"description":"d","properties":{"a":{"$ref":"#/$defs/A"}},"required":["a"],"title":"t","type":"object"}`)
+}

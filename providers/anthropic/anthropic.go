@@ -10,6 +10,7 @@ import (
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"github.com/sausheong/harness/llm"
 )
 
@@ -61,23 +62,10 @@ func (p *AnthropicProvider) buildMessageParams(req llm.ChatRequest) anthropic.Me
 
 	tools := make([]anthropic.ToolUnionParam, 0, len(req.Tools))
 	for _, t := range req.Tools {
-		var props any
-		var required []string
-		var schema struct {
-			Properties any      `json:"properties"`
-			Required   []string `json:"required"`
-		}
-		if err := json.Unmarshal(t.Parameters, &schema); err == nil {
-			props = schema.Properties
-			required = schema.Required
-		}
 		tool := anthropic.ToolParam{
 			Name:        t.Name,
 			Description: anthropic.String(t.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{
-				Properties: props,
-				Required:   required,
-			},
+			InputSchema: anthropicInputSchema(t.Parameters),
 		}
 		if cacheRequested(t.CacheControl) {
 			tool.CacheControl = anthropicCacheControl(t.CacheControl)
@@ -625,6 +613,31 @@ func anthropicSupportsThinking(model string) bool {
 		}
 	}
 	return true
+}
+
+// anthropicInputSchema converts a tool's JSON Schema into the SDK's
+// input_schema param.
+//
+// properties always gets a value: a tool without arguments has a schema of
+// just {"type":"object"}, and with Properties and Required both zero the
+// SDK's omitzero drops input_schema from the request entirely, which the
+// API rejects with 400 "tools.N.custom.input_schema: Field required".
+//
+// The rest of the schema (additionalProperties, $defs, ...) is sent as
+// written: dropping $defs would leave its $refs dangling. The schema goes
+// out as one map, which encoding/json writes with sorted keys, so the
+// tools stay byte-identical across requests and the prompt cache holds
+// (the SDK's ExtraFields are written in map iteration order).
+func anthropicInputSchema(parameters json.RawMessage) anthropic.ToolInputSchemaParam {
+	var schema map[string]any
+	if err := json.Unmarshal(parameters, &schema); err != nil || schema == nil {
+		schema = map[string]any{}
+	}
+	schema["type"] = "object"
+	if schema["properties"] == nil {
+		schema["properties"] = map[string]any{}
+	}
+	return param.Override[anthropic.ToolInputSchemaParam](schema)
 }
 
 // buildAnthropicMessages converts the provider-neutral []llm.Message into
