@@ -162,3 +162,58 @@ func TestEmitToolCalls_OrderedByIndex(t *testing.T) {
 	}
 	require.Equal(t, []string{"a", "b", "c"}, ids, "tool calls must emit in index order")
 }
+
+// streamOpenAI points a provider of the given kind at an httptest server that
+// answers with the given stream chunks, and returns the request body it got
+// and the events of the stream.
+func streamOpenAI(t *testing.T, kind string, req llm.ChatRequest, chunks ...string) (map[string]any, []llm.ChatEvent) {
+	t.Helper()
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		require.NoError(t, json.Unmarshal(body, &sent))
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, c := range chunks {
+			_, _ = w.Write([]byte("data: " + c + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	t.Cleanup(srv.Close)
+	stream, err := NewOpenAIProviderWithKind("test-key", srv.URL+"/v1", kind).ChatStream(context.Background(), req)
+	require.NoError(t, err)
+	var events []llm.ChatEvent
+	for ev := range stream {
+		events = append(events, ev)
+	}
+	return sent, events
+}
+
+// An OpenAI-compatible thinking model (DeepSeek) streams reasoning_content:
+// it comes back as a thinking block, and an assistant message's thinking goes
+// out again as reasoning_content, which DeepSeek requires within a tool loop.
+func TestReasoningContentRoundTrip(t *testing.T) {
+	history := []llm.Message{
+		{Role: "user", Content: "what time is it"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "c0", Name: "clock", Input: json.RawMessage(`{}`)}},
+			ThinkingBlocks: []llm.ThinkingBlock{{Thinking: "first thought"}}},
+		{Role: "user", ToolCallID: "c0", Content: "16:14"},
+	}
+	sent, events := streamOpenAI(t, "openai-compatible", llm.ChatRequest{Model: "deepseek-chat", Messages: history},
+		`{"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"The user asks "}}]}`,
+		`{"choices":[{"index":0,"delta":{"reasoning_content":"the time."}}]}`,
+		`{"choices":[{"index":0,"delta":{"content":"It is 16:14."}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
+	var thinking []string
+	for _, ev := range events {
+		if ev.Type == llm.EventThinkingBlock {
+			thinking = append(thinking, ev.ThinkingBlock.Thinking)
+		}
+	}
+	require.Equal(t, []string{"The user asks the time."}, thinking)
+	assistant := sent["messages"].([]any)[1].(map[string]any)
+	require.Equal(t, "first thought", assistant["reasoning_content"])
+
+	// OpenAI's own API has no reasoning_content on messages.
+	sent, _ = streamOpenAI(t, "openai", llm.ChatRequest{Model: "gpt-4o", Messages: history})
+	require.NotContains(t, sent["messages"].([]any)[1].(map[string]any), "reasoning_content")
+}
